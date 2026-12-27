@@ -35,7 +35,14 @@ CLIENTES_SSE = []
 SESIONES_ACTIVAS = {}  # sid -> {"sala": str, "nick": str, "num": int, "last_seen": float}
 
 ESTADOS_SALA = {
-    s["id"]: {"locked": False, "pin_hash": "", "owner_token": "", "owner_sid": "", "empty_since": None}
+    s["id"]: {
+        "locked": False,
+        "pin_hash": "",
+        "owner_token": "",
+        "owner_sid": "",
+        "allowed_sids": set(),
+        "empty_since": None,
+    }
     for s in SALAS_META
 }
 
@@ -129,6 +136,7 @@ def mantenimiento_loop():
                         st["pin_hash"] = ""
                         st["owner_token"] = ""
                         st["owner_sid"] = ""
+                        st["allowed_sids"].clear()
                         st["empty_since"] = None
                         eventos.append(("toast", {"room": rid, "message": f"{meta['nombre']} 🔓"}))
                         eventos.append(("rooms", {"rooms": snapshot_rooms()}))
@@ -1100,33 +1108,14 @@ class Handler(BaseHTTPRequestHandler):
             return morsel.value
         return uuid.uuid4().hex
 
-    def _get_room_grants(self):
-        raw = self.headers.get("Cookie", "")
-        jar = cookies.SimpleCookie()
-        try:
-            jar.load(raw)
-        except Exception:
-            pass
-        morsel = jar.get("ca_grants")
-        if not morsel:
-            return {}
-        try:
-            data = json.loads(morsel.value)
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
-
-    def _can_access_room(self, room: str, sid: str, grants: dict) -> bool:
+    def _can_access_room(self, room: str, sid: str) -> bool:
         meta = SALAS_MAP.get(room)
         if not meta:
             return False
         st = ESTADOS_SALA[room]
         if not (meta["lockable"] and st["locked"]):
             return True
-        if st["owner_sid"] and st["owner_sid"] == sid:
-            return True
-        granted_hash = grants.get(room, "")
-        return bool(granted_hash and hmac.compare_digest(granted_hash, st["pin_hash"]))
+        return sid == st["owner_sid"] or sid in st["allowed_sids"]
 
     def _send_json(self, status: int, payload: dict, extra_headers=None):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1229,7 +1218,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         sid = self._get_session_id()
-        grants = self._get_room_grants()
 
         try:
             data = self._read_json()
@@ -1247,7 +1235,7 @@ class Handler(BaseHTTPRequestHandler):
                 s["nick"] = nick
                 rooms_snap = snapshot_rooms()
             broadcast_event("rooms", {"rooms": rooms_snap})
-            self._send_json(200, {"ok": True, "nick": nick})
+            self._send_json(200, {"ok": True, "nick": nick}, [("Set-Cookie", f"ca_sid={sid}; Path=/; SameSite=Lax")])
             return
 
         if path == "/api/room/lock":
@@ -1269,15 +1257,18 @@ class Handler(BaseHTTPRequestHandler):
                 st["pin_hash"] = pin_h
                 st["owner_token"] = owner_token
                 st["owner_sid"] = sid
+                st["allowed_sids"] = {sid}
                 st["empty_since"] = None
-                grants[room] = pin_h
                 s = ensure_session(sid)
                 s["sala"] = room
                 rooms_snap = snapshot_rooms()
 
             broadcast_event("rooms", {"rooms": rooms_snap})
-            cookie_hdr = f"ca_grants={json.dumps(grants)}; Path=/; SameSite=Lax"
-            self._send_json(200, {"ok": True, "owner_token": owner_token}, [("Set-Cookie", cookie_hdr)])
+            self._send_json(
+                200,
+                {"ok": True, "owner_token": owner_token},
+                [("Set-Cookie", f"ca_sid={sid}; Path=/; SameSite=Lax")],
+            )
             return
 
         if path == "/api/room/enter":
@@ -1288,18 +1279,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": "✕"})
                 return
 
-            cookie_hdr = None
             with LOCK:
                 st = ESTADOS_SALA[room]
                 if meta["lockable"] and st["locked"]:
                     pin_ok = bool(pin and hmac.compare_digest(hash_pin(pin), st["pin_hash"]))
-                    access_ok = self._can_access_room(room, sid, grants)
+                    access_ok = self._can_access_room(room, sid)
                     if not (pin_ok or access_ok):
                         self._send_json(403, {"error": "🔒", "needs_pin": True})
                         return
                     if pin_ok:
-                        grants[room] = st["pin_hash"]
-                        cookie_hdr = f"ca_grants={json.dumps(grants)}; Path=/; SameSite=Lax"
+                        st["allowed_sids"].add(sid)
 
                 s = ensure_session(sid)
                 s["sala"] = room
@@ -1308,8 +1297,11 @@ class Handler(BaseHTTPRequestHandler):
                 rooms_snap = snapshot_rooms()
 
             broadcast_event("rooms", {"rooms": rooms_snap})
-            headers = [("Set-Cookie", cookie_hdr)] if cookie_hdr else None
-            self._send_json(200, {"ok": True, "sid": sid, "nick": nick, "room": room, "messages": msgs}, headers)
+            self._send_json(
+                200,
+                {"ok": True, "sid": sid, "nick": nick, "room": room, "messages": msgs},
+                [("Set-Cookie", f"ca_sid={sid}; Path=/; SameSite=Lax")],
+            )
             return
 
         if path == "/api/room/logout":
@@ -1332,20 +1324,19 @@ class Handler(BaseHTTPRequestHandler):
                 st["pin_hash"] = ""
                 st["owner_token"] = ""
                 st["owner_sid"] = ""
+                st["allowed_sids"].clear()
                 st["empty_since"] = None
-                grants.pop(room, None)
                 rooms_snap = snapshot_rooms()
 
             broadcast_event("toast", {"room": room, "message": f"{meta['nombre']} 🔓"})
             broadcast_event("rooms", {"rooms": rooms_snap})
-            cookie_hdr = f"ca_grants={json.dumps(grants)}; Path=/; SameSite=Lax"
-            self._send_json(200, {"ok": True}, [("Set-Cookie", cookie_hdr)])
+            self._send_json(200, {"ok": True}, [("Set-Cookie", f"ca_sid={sid}; Path=/; SameSite=Lax")])
             return
 
         if path == "/api/room/clear":
             room = str(data.get("room", "general")).strip()
             with LOCK:
-                if not self._can_access_room(room, sid, grants):
+                if not self._can_access_room(room, sid):
                     self._send_json(403, {"error": "🔒"})
                     return
                 MENSAJES[room].clear()
@@ -1380,7 +1371,7 @@ class Handler(BaseHTTPRequestHandler):
             pct = max(0, min(100, int(data.get("pct", 0) or 0)))
             done = bool(data.get("done", False))
             with LOCK:
-                if not self._can_access_room(room, sid, grants):
+                if not self._can_access_room(room, sid):
                     self._send_json(403, {"error": "🔒"})
                     return
                 s = ensure_session(sid)
@@ -1405,7 +1396,7 @@ class Handler(BaseHTTPRequestHandler):
             ttl = int(data.get("ttl", 0) or 0)
 
             with LOCK:
-                if not self._can_access_room(room, sid, grants):
+                if not self._can_access_room(room, sid):
                     self._send_json(403, {"error": "🔒"})
                     return
 
