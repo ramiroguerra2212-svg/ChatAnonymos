@@ -102,14 +102,12 @@ def mantenimiento_loop():
         now = time.time()
         eventos = []
         with LOCK:
-            # 1. Limpiar sesiones inactivas
             stale = [sid for sid, info in SESIONES_ACTIVAS.items() if (now - info["last_seen"]) > 30]
             if stale:
                 for sid in stale:
                     del SESIONES_ACTIVAS[sid]
                 eventos.append(("rooms", {"rooms": snapshot_rooms()}))
 
-            # 2. Autodesbloqueo de salas vacías por 60 s
             for meta in SALAS_META:
                 rid = meta["id"]
                 if not meta["lockable"]:
@@ -137,7 +135,6 @@ def mantenimiento_loop():
                 else:
                     st["empty_since"] = None
 
-            # 3. Autodestrucción de imágenes/fotos
             for rid, msgs in MENSAJES.items():
                 keep = []
                 for m in msgs:
@@ -313,6 +310,43 @@ HTML_PAGE = """<!DOCTYPE html>
   .msg audio { width: 100%; max-width: 280px; }
   .ttl-badge { color: #fca5a5; font-weight: 700; }
 
+  .upload-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 85%;
+    padding: 9px 12px;
+    border-radius: 14px;
+    background: rgba(10, 22, 40, 0.92);
+    border: 1px dashed rgba(0, 245, 212, 0.45);
+    font-size: 12px;
+  }
+  .mini-ring {
+    width: 34px;
+    height: 34px;
+    flex: none;
+    border-radius: 50%;
+    background: conic-gradient(var(--cyan) calc(var(--pct, 0) * 1%), rgba(56,189,248,.16) 0);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mini-ring-inner {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #070d1a;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--cyan);
+  }
+  .upload-meta { min-width: 0; }
+  .upload-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; color: var(--text); }
+  .upload-sub { font-size: 10px; color: var(--muted); }
+
   .delete-chip {
     position: absolute;
     top: -14px;
@@ -359,40 +393,6 @@ HTML_PAGE = """<!DOCTYPE html>
     resize: none;
     overflow-y: auto;
     line-height: 1.4;
-  }
-
-  .upload-overlay {
-    position: fixed;
-    inset: 0;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    background: rgba(2, 6, 15, 0.55);
-    backdrop-filter: blur(4px);
-    z-index: 9800;
-  }
-  .upload-overlay.show { display: flex; }
-  .progress-ring {
-    width: 112px;
-    height: 112px;
-    border-radius: 50%;
-    background: conic-gradient(var(--cyan) calc(var(--pct, 0) * 1%), rgba(56,189,248,.16) 0);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 0 24px rgba(0,245,212,.25);
-  }
-  .progress-inner {
-    width: 88px;
-    height: 88px;
-    border-radius: 50%;
-    background: #070d1a;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 18px;
-    font-weight: 700;
-    color: var(--cyan);
   }
 
   .buzz-banner {
@@ -502,12 +502,6 @@ HTML_PAGE = """<!DOCTYPE html>
     <input id="fileMusic" type="file" accept="audio/*" hidden>
   </div>
 
-  <div class="upload-overlay" id="uploadOverlay">
-    <div class="progress-ring" id="progressRing">
-      <div class="progress-inner" id="progressText">0%</div>
-    </div>
-  </div>
-
   <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal">
       <div id="modalIcon" style="font-size:24px;text-align:center;">🔐</div>
@@ -561,18 +555,42 @@ function playSound(aud) {
   aud.play().catch(() => {});
 }
 
-function setProgress(pct) {
-  const overlay = document.getElementById("uploadOverlay");
-  const ring = document.getElementById("progressRing");
-  const txt = document.getElementById("progressText");
-  const v = Math.max(0, Math.min(100, Math.round(pct)));
-  ring.style.setProperty("--pct", v);
-  txt.textContent = `${v}%`;
-  overlay.classList.add("show");
-}
+function upsertUploadCard(info) {
+  if (info.room !== state.currentRoom) return;
+  const box = document.getElementById("messages");
+  const id = `up_${info.upload_id}`;
+  let card = document.getElementById(id);
 
-function hideProgress() {
-  document.getElementById("uploadOverlay").classList.remove("show");
+  if (info.done) {
+    if (card) card.remove();
+    return;
+  }
+
+  if (!card) {
+    card = document.createElement("div");
+    card.id = id;
+    card.className = "upload-card" + (info.sender_sid === state.sid ? " msg mine" : "");
+    card.innerHTML = `
+      <div class="mini-ring" style="--pct:0"><div class="mini-ring-inner">0%</div></div>
+      <div class="upload-meta">
+        <div class="upload-name"></div>
+        <div class="upload-sub"></div>
+      </div>
+    `;
+    box.appendChild(card);
+  }
+
+  const pct = Math.max(0, Math.min(100, Math.round(info.pct || 0)));
+  const ring = card.querySelector(".mini-ring");
+  const inner = card.querySelector(".mini-ring-inner");
+  const nameEl = card.querySelector(".upload-name");
+  const subEl = card.querySelector(".upload-sub");
+
+  ring.style.setProperty("--pct", pct);
+  inner.textContent = `${pct}%`;
+  nameEl.textContent = info.filename || "archivo";
+  subEl.textContent = `${info.nick || "Anónimo"} · ${pct}%`;
+  box.scrollTop = box.scrollHeight;
 }
 
 function getRoomMeta(id) {
@@ -855,21 +873,32 @@ setInterval(() => {
   });
 }, 500);
 
-function sendWithProgress(payload) {
+function reportUploadProgress(uploadId, room, nick, filename, pct, done = false) {
+  upsertUploadCard({ upload_id: uploadId, room, sender_sid: state.sid, nick, filename, pct, done });
+  fetch("/api/upload/progress", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ upload_id: uploadId, room, nick, filename, pct, done }),
+  }).catch(() => {});
+}
+
+function sendPayload(payload, uploadCtx = null) {
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/send");
     xhr.setRequestHeader("Content-Type", "application/json");
-    if (payload.type === "image" || payload.type === "audio") {
-      setProgress(10);
+    if (uploadCtx) {
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
-          setProgress(15 + (e.loaded / e.total) * 85);
+          const pct = 15 + Math.round((e.loaded / e.total) * 80);
+          reportUploadProgress(uploadCtx.uploadId, payload.room, payload.nick, uploadCtx.filename, pct, false);
         }
       };
     }
     xhr.onload = () => {
-      hideProgress();
+      if (uploadCtx) {
+        reportUploadProgress(uploadCtx.uploadId, payload.room, payload.nick, uploadCtx.filename, 100, true);
+      }
       if (xhr.status < 200 || xhr.status >= 300) {
         try {
           const err = JSON.parse(xhr.responseText);
@@ -883,7 +912,9 @@ function sendWithProgress(payload) {
       }
     };
     xhr.onerror = () => {
-      hideProgress();
+      if (uploadCtx) {
+        reportUploadProgress(uploadCtx.uploadId, payload.room, payload.nick, uploadCtx.filename, 100, true);
+      }
       showToast("✕");
       resolve(false);
     };
@@ -916,7 +947,7 @@ document.getElementById("sendForm").onsubmit = async (e) => {
   e.preventDefault();
   const text = msgInput.value;
   if (!text.trim()) return;
-  const ok = await sendWithProgress({
+  const ok = await sendPayload({
     room: state.currentRoom,
     nick: document.getElementById("nick").value.trim(),
     type: "text",
@@ -929,7 +960,7 @@ document.getElementById("sendForm").onsubmit = async (e) => {
 };
 
 document.getElementById("btnBuzz").onclick = () => {
-  sendWithProgress({
+  sendPayload({
     room: state.currentRoom,
     nick: document.getElementById("nick").value.trim(),
     type: "buzz",
@@ -944,23 +975,32 @@ function bindMedia(btnId, inputId, type) {
     const file = input.files && input.files[0];
     input.value = "";
     if (!file) return;
-    setProgress(2);
+
+    const room = state.currentRoom;
+    const nick = document.getElementById("nick").value.trim() || "Anónimo";
+    const uploadId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    document.getElementById("mediaDrawer").classList.remove("open");
+    reportUploadProgress(uploadId, room, nick, file.name, 5, false);
+
     const reader = new FileReader();
     reader.onprogress = (ev) => {
-      if (ev.lengthComputable) setProgress((ev.loaded / ev.total) * 15);
+      if (ev.lengthComputable) {
+        const pct = Math.max(5, Math.min(15, Math.round((ev.loaded / ev.total) * 15)));
+        reportUploadProgress(uploadId, room, nick, file.name, pct, false);
+      }
     };
     reader.onload = async () => {
       const ttl = type === "image" ? parseInt(document.getElementById("ttlSelect").value || "0", 10) : 0;
-      await sendWithProgress({
-        room: state.currentRoom,
-        nick: document.getElementById("nick").value.trim(),
-        type,
-        data_url: reader.result,
-        ttl,
-      });
-      document.getElementById("mediaDrawer").classList.remove("open");
+      await sendPayload(
+        { room, nick, type, data_url: reader.result, ttl },
+        { uploadId, filename: file.name }
+      );
     };
-    reader.onerror = () => { hideProgress(); showToast("✕"); };
+    reader.onerror = () => {
+      reportUploadProgress(uploadId, room, nick, file.name, 100, true);
+      showToast("✕");
+    };
     reader.readAsDataURL(file);
   };
 }
@@ -986,6 +1026,9 @@ function connectSSE() {
     const data = JSON.parse(e.data);
     state.rooms = data.rooms || [];
     renderRooms();
+  });
+  es.addEventListener("upload", (e) => {
+    upsertUploadCard(JSON.parse(e.data));
   });
   es.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
@@ -1327,6 +1370,30 @@ class Handler(BaseHTTPRequestHandler):
                 MENSAJES[room] = [m for m in msgs if m["id"] != msg_id]
 
             broadcast_event("delete", {"room": room, "id": msg_id})
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/upload/progress":
+            room = str(data.get("room", "general")).strip()
+            upload_id = str(data.get("upload_id", "")).strip()[:40]
+            filename = str(data.get("filename", "archivo")).strip()[:80]
+            pct = max(0, min(100, int(data.get("pct", 0) or 0)))
+            done = bool(data.get("done", False))
+            with LOCK:
+                if not self._can_access_room(room, sid, grants):
+                    self._send_json(403, {"error": "🔒"})
+                    return
+                s = ensure_session(sid)
+                nick = str(data.get("nick", "")).strip()[:24] or s["nick"]
+            broadcast_event("upload", {
+                "upload_id": upload_id,
+                "room": room,
+                "sender_sid": sid,
+                "nick": nick,
+                "filename": filename,
+                "pct": pct,
+                "done": done,
+            })
             self._send_json(200, {"ok": True})
             return
 
