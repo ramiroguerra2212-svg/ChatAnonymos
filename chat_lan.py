@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -8,7 +9,7 @@ import uuid
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 AUDIO_FILE = BASE_DIR / "notif.mp3"
@@ -16,7 +17,7 @@ PUERTO_DEFAULT = int(os.environ.get("PORT", "8080"))
 AUTODESBLOQUEO_SEGUNDOS = 60
 
 SALAS_META = [
-    {"id": "general", "nombre": "Sala Principal", "color": "#0f172a", "lockable": False},
+    {"id": "general", "nombre": "Principal", "color": "#0f172a", "lockable": False},
     {"id": "rojo", "nombre": "Rojo", "color": "#dc2626", "lockable": True},
     {"id": "azul", "nombre": "Azul", "color": "#2563eb", "lockable": True},
     {"id": "verde", "nombre": "Verde", "color": "#16a34a", "lockable": True},
@@ -28,11 +29,9 @@ SALAS_MAP = {s["id"]: s for s in SALAS_META}
 
 LOCK = threading.Lock()
 MENSAJES = {s["id"]: [] for s in SALAS_META}
-CLIENTES_SSE = []  # lista de dicts: {"queue": [], "lock": Lock, "session_id": str}
-SESIONES_ACTIVAS = {}  # session_id -> {"sala": str, "last_seen": float}
+CLIENTES_SSE = []
+SESIONES_ACTIVAS = {}
 
-# Estado de bloqueo por sala (solo salas lockable)
-# room_id -> {"locked": bool, "pin_hash": str, "owner_token": str, "empty_since": float | None}
 ESTADOS_SALA = {
     s["id"]: {"locked": False, "pin_hash": "", "owner_token": "", "empty_since": None}
     for s in SALAS_META
@@ -83,7 +82,6 @@ def verificar_inactividad_loop():
         now = time.time()
         eventos = []
         with LOCK:
-            # Limpiar sesiones inactivas
             stale = [sid for sid, info in SESIONES_ACTIVAS.items() if (now - info["last_seen"]) > 25]
             for sid in stale:
                 del SESIONES_ACTIVAS[sid]
@@ -113,7 +111,7 @@ def verificar_inactividad_loop():
                             "toast",
                             {
                                 "room": rid,
-                                "message": f"La sala {meta['nombre']} se desbloqueó automáticamente tras 1 minuto sin usuarios y ahora es pública.",
+                                "message": f"{meta['nombre']} público",
                             },
                         ))
                         eventos.append(("rooms", {"rooms": snapshot_rooms()}))
@@ -129,77 +127,95 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ChatAnonymos — Salas</title>
+<title>ChatAnonymos</title>
 <style>
   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
   body { margin: 0; background: #0b1220; color: #e2e8f0; display: flex; flex-direction: column; height: 100dvh; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; background: #111827; border-bottom: 1px solid #1f2937; gap: 8px; flex-wrap: wrap; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #111827; border-bottom: 1px solid #1f2937; gap: 8px; flex-wrap: wrap; }
   .brand { font-weight: 700; font-size: 16px; }
-  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  input, button { border-radius: 8px; border: 1px solid #334155; padding: 8px 10px; font-size: 14px; }
+  .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  input, button { border-radius: 8px; border: 1px solid #334155; padding: 7px 10px; font-size: 13px; }
   input { background: #0f172a; color: #f8fafc; }
   button { background: #2563eb; color: #fff; cursor: pointer; font-weight: 600; border: none; }
   button.secondary { background: #334155; }
   button.danger { background: #dc2626; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.warn { background: #d97706; }
 
-  .rooms { display: flex; gap: 8px; padding: 10px 14px; background: #0f172a; overflow-x: auto; border-bottom: 1px solid #1e293b; }
-  .room-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 999px; background: #1e293b; color: #e2e8f0; white-space: nowrap; border: 2px solid transparent; }
+  .rooms { display: flex; gap: 6px; padding: 8px 12px; background: #0f172a; overflow-x: auto; border-bottom: 1px solid #1e293b; }
+  .room-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px; background: #1e293b; color: #e2e8f0; white-space: nowrap; border: 2px solid transparent; }
   .room-btn.active { border-color: #f8fafc; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-  .lock-pill { font-size: 12px; padding: 2px 7px; border-radius: 999px; font-weight: 700; }
-  .lock-red { background: rgba(220,38,38,.22); color: #fca5a5; border: 1px solid #ef4444; box-shadow: 0 0 10px rgba(239,68,68,.55); }
-  .lock-green { background: rgba(22,163,74,.2); color: #86efac; border: 1px solid #22c55e; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .lock-pill { font-size: 11px; padding: 2px 6px; border-radius: 999px; font-weight: 700; }
+  .lock-red { background: rgba(220,38,38,.25); color: #fca5a5; border: 1px solid #ef4444; box-shadow: 0 0 10px rgba(239,68,68,.65); }
+  .lock-green { background: rgba(22,163,74,.22); color: #86efac; border: 1px solid #22c55e; }
 
-  .room-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: #111827; border-bottom: 1px solid #1f2937; gap: 10px; flex-wrap: wrap; }
-  .status-badge { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+  .room-bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: #111827; border-bottom: 1px solid #1f2937; gap: 8px; flex-wrap: wrap; }
+  .status-badge { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
 
-  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { background: #1e293b; padding: 10px 12px; border-radius: 10px; max-width: 82%; }
-  .msg-meta { font-size: 12px; color: #94a3b8; margin-bottom: 4px; }
+  #messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { background: #1e293b; padding: 9px 12px; border-radius: 10px; max-width: 85%; }
+  .msg-meta { font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
+  .msg img { max-width: 100%; max-height: 280px; border-radius: 8px; display: block; margin-top: 4px; }
+  .msg audio { width: 100%; max-width: 300px; margin-top: 4px; }
+  .msg-buzz { background: #3b0764; border: 1px solid #c084fc; font-weight: 700; }
 
-  .composer { display: flex; gap: 8px; padding: 12px; background: #111827; border-top: 1px solid #1f2937; }
-  .composer input { flex: 1; }
+  .shake { animation: shakeAnim .45s ease; }
+  @keyframes shakeAnim {
+    0%, 100% { transform: translate(0, 0); }
+    20% { transform: translate(-8px, 4px); }
+    40% { transform: translate(8px, -4px); }
+    60% { transform: translate(-6px, -3px); }
+    80% { transform: translate(6px, 3px); }
+  }
 
-  .toast { position: fixed; top: 18px; right: 18px; background: #0f172a; color: #f8fafc; border: 1px solid #22c55e; border-left: 5px solid #22c55e; padding: 12px 16px; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,.45); z-index: 9999; max-width: 340px; opacity: 1; transition: opacity .9s ease, transform .9s ease; }
+  .composer { display: flex; gap: 6px; padding: 10px 12px; background: #111827; border-top: 1px solid #1f2937; flex-wrap: wrap; }
+  .composer input[type="text"] { flex: 1; min-width: 140px; }
+
+  .toast { position: fixed; top: 16px; right: 16px; background: #0f172a; color: #f8fafc; border: 1px solid #22c55e; border-left: 5px solid #22c55e; padding: 10px 14px; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,.45); z-index: 9999; opacity: 1; transition: opacity .9s ease, transform .9s ease; }
   .toast.fade-out { opacity: 0; transform: translateY(-8px); pointer-events: none; }
 
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: none; align-items: center; justify-content: center; z-index: 9000; padding: 16px; }
   .modal-backdrop.show { display: flex; }
-  .modal { background: #111827; border: 1px solid #334155; border-radius: 12px; padding: 18px; width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 10px; }
+  .modal { background: #111827; border: 1px solid #334155; border-radius: 12px; padding: 16px; width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; }
 </style>
 </head>
 <body>
   <header>
     <div class="brand">ChatAnonymos</div>
     <div class="controls">
-      <input id="nick" placeholder="Tu apodo" value="Anónimo" maxlength="24" style="width:130px;">
-      <button class="secondary" id="btnSound" type="button">Sonido: ON</button>
+      <input id="nick" type="text" value="Anónimo" maxlength="24" style="width:120px;">
+      <button class="secondary" id="btnSound" type="button">Sonido</button>
     </div>
   </header>
 
   <nav class="rooms" id="roomsBar"></nav>
 
   <div class="room-bar">
-    <div class="status-badge" id="roomStatus">Cargando...</div>
+    <div class="status-badge" id="roomStatus"></div>
     <div class="controls" id="roomActions"></div>
   </div>
 
   <div id="messages"></div>
 
   <form class="composer" id="sendForm">
-    <input id="msgInput" placeholder="Escribe un mensaje..." autocomplete="off" required>
+    <input id="msgInput" type="text" autocomplete="off" required>
     <button type="submit">Enviar</button>
+    <button type="button" class="warn" id="btnBuzz">Zumbido</button>
+    <button type="button" class="secondary" id="btnImage">Imagen</button>
+    <button type="button" class="secondary" id="btnCamera">Foto</button>
+    <button type="button" class="secondary" id="btnMusic">Música</button>
+    <input id="fileImage" type="file" accept="image/*" hidden>
+    <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
+    <input id="fileMusic" type="file" accept="audio/*" hidden>
   </form>
 
   <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal">
-      <h3 id="modalTitle" style="margin:0;">Clave de sala</h3>
-      <p id="modalDesc" style="margin:0;font-size:13px;color:#94a3b8;"></p>
-      <input id="modalPin" type="password" placeholder="Ingresa la clave" autocomplete="off">
-      <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <strong id="modalTitle">Clave</strong>
+      <input id="modalPin" type="password" autocomplete="off">
+      <div class="controls" style="justify-content:flex-end;">
         <button type="button" class="secondary" id="modalCancel">Cancelar</button>
-        <button type="button" id="modalConfirm">Confirmar</button>
+        <button type="button" id="modalConfirm">Aceptar</button>
       </div>
     </div>
   </div>
@@ -210,7 +226,7 @@ const state = {
   rooms: [],
   soundOn: true,
   ownerTokens: JSON.parse(localStorage.getItem("ca_owner_tokens") || "{}"),
-  modalMode: null, // "lock" | "unlock"
+  modalMode: null,
   modalRoom: null,
 };
 
@@ -225,14 +241,21 @@ function showToast(text) {
   el.className = "toast";
   el.textContent = text;
   document.body.appendChild(el);
-  setTimeout(() => el.classList.add("fade-out"), 2400);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.classList.add("fade-out"), 2200);
+  setTimeout(() => el.remove(), 3200);
 }
 
 function playNotif() {
   if (!state.soundOn) return;
   audio.currentTime = 0;
   audio.play().catch(() => {});
+}
+
+function triggerShake() {
+  document.body.classList.remove("shake");
+  void document.body.offsetWidth;
+  document.body.classList.add("shake");
+  playNotif();
 }
 
 function getRoomMeta(id) {
@@ -259,7 +282,7 @@ function renderRooms() {
     if (r.lockable) {
       const pill = document.createElement("span");
       pill.className = "lock-pill " + (r.locked ? "lock-red" : "lock-green");
-      pill.textContent = r.locked ? "🔒 Bloqueada" : "🔓 Libre";
+      pill.textContent = r.locked ? "🔒" : "🔓";
       btn.appendChild(pill);
     }
 
@@ -276,43 +299,37 @@ function renderRoomBar() {
   actionsEl.innerHTML = "";
 
   if (!r.lockable) {
-    statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span> ${r.nombre} · Siempre pública (no bloqueable) · ${r.usuarios} en sala`;
+    statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span> ${r.nombre} · ${r.usuarios}`;
     return;
   }
 
-  const badge = r.locked
-    ? `<span class="lock-pill lock-red">🔒 Candado rojo encendido: Privada</span>`
-    : `<span class="lock-pill lock-green">🔓 Candado verde abierto: Pública</span>`;
-  statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span> ${r.nombre} · ${badge} · ${r.usuarios} en sala`;
+  const pill = r.locked
+    ? `<span class="lock-pill lock-red">🔒</span>`
+    : `<span class="lock-pill lock-green">🔓</span>`;
+  statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span> ${r.nombre} · ${pill} · ${r.usuarios}`;
 
   const isOwner = Boolean(r.locked && state.ownerTokens[r.id]);
 
   if (!r.locked) {
     const lockBtn = document.createElement("button");
     lockBtn.type = "button";
-    lockBtn.textContent = "Bloquear con clave";
+    lockBtn.textContent = "Bloquear";
     lockBtn.onclick = () => openModal("lock", r.id);
     actionsEl.appendChild(lockBtn);
   } else if (isOwner) {
     const logoutBtn = document.createElement("button");
     logoutBtn.type = "button";
     logoutBtn.className = "danger";
-    logoutBtn.textContent = "Cerrar sesión (hacer pública)";
+    logoutBtn.textContent = "Cerrar sesión";
     logoutBtn.onclick = () => logoutRoom(r.id);
     actionsEl.appendChild(logoutBtn);
   }
 }
 
 function openModal(mode, roomId) {
-  const r = getRoomMeta(roomId);
   state.modalMode = mode;
   state.modalRoom = roomId;
-  document.getElementById("modalTitle").textContent =
-    mode === "lock" ? `Bloquear ${r.nombre}` : `Entrar a ${r.nombre}`;
-  document.getElementById("modalDesc").textContent =
-    mode === "lock"
-      ? "Solo quien tenga esta clave podrá ingresar. Solo tú verás el botón de cerrar sesión."
-      : "Esta sala está bloqueada con clave. Ingrésala para acceder.";
+  document.getElementById("modalTitle").textContent = mode === "lock" ? "Clave" : "Acceso";
   const pinInput = document.getElementById("modalPin");
   pinInput.value = "";
   document.getElementById("modalBackdrop").classList.add("show");
@@ -341,14 +358,13 @@ document.getElementById("modalConfirm").onclick = async () => {
     });
     const data = await res.json();
     if (!res.ok) {
-      showToast(data.error || "No se pudo bloquear la sala.");
+      showToast(data.error || "Error");
       return;
     }
     state.ownerTokens[roomId] = data.owner_token;
     saveOwners();
     closeModal();
     await enterRoom(roomId, pin);
-    showToast(`Sala ${getRoomMeta(roomId).nombre} bloqueada con clave.`);
   } else if (mode === "unlock") {
     await enterRoom(roomId, pin);
     closeModal();
@@ -364,7 +380,7 @@ async function logoutRoom(roomId) {
   });
   const data = await res.json();
   if (!res.ok) {
-    showToast(data.error || "No se pudo cerrar sesión.");
+    showToast(data.error || "Error");
     return;
   }
   delete state.ownerTokens[roomId];
@@ -384,7 +400,7 @@ async function enterRoom(roomId, pin = "") {
     return;
   }
   if (!res.ok) {
-    showToast(data.error || "Clave incorrecta.");
+    showToast(data.error || "Error");
     return;
   }
   state.currentRoom = roomId;
@@ -396,22 +412,65 @@ function renderMessages(list) {
   const box = document.getElementById("messages");
   box.innerHTML = "";
   for (const m of list) {
-    appendMessageNode(m);
+    appendMessageNode(m, false);
   }
   box.scrollTop = box.scrollHeight;
 }
 
-function appendMessageNode(m) {
+function appendMessageNode(m, shouldPlay = true) {
   const box = document.getElementById("messages");
   const div = document.createElement("div");
-  div.className = "msg";
-  div.innerHTML = `<div class="msg-meta">${escapeHtml(m.nick)} · ${escapeHtml(m.hora)}</div><div>${escapeHtml(m.text)}</div>`;
+  div.className = "msg" + (m.type === "buzz" ? " msg-buzz" : "");
+
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+  meta.textContent = `${m.nick} · ${m.hora}`;
+  div.appendChild(meta);
+
+  if (m.type === "buzz") {
+    const body = document.createElement("div");
+    body.textContent = "Zumbido";
+    div.appendChild(body);
+  } else if (m.type === "image") {
+    const img = document.createElement("img");
+    img.src = m.data_url;
+    div.appendChild(img);
+  } else if (m.type === "audio") {
+    const aud = document.createElement("audio");
+    aud.controls = true;
+    aud.src = m.data_url;
+    div.appendChild(aud);
+  } else {
+    const body = document.createElement("div");
+    body.textContent = m.text || "";
+    div.appendChild(body);
+  }
+
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
+
+  if (shouldPlay) {
+    if (m.type === "buzz") triggerShake();
+    else playNotif();
+  }
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+async function postPayload(payload) {
+  const res = await fetch("/api/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    showToast(data.error || "Error");
+    return false;
+  }
+  return true;
+}
+
+function currentNick() {
+  return document.getElementById("nick").value.trim() || "Anónimo";
 }
 
 document.getElementById("sendForm").onsubmit = async (e) => {
@@ -419,23 +478,46 @@ document.getElementById("sendForm").onsubmit = async (e) => {
   const input = document.getElementById("msgInput");
   const text = input.value.trim();
   if (!text) return;
-  const nick = document.getElementById("nick").value.trim() || "Anónimo";
-  const res = await fetch("/api/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ room: state.currentRoom, nick, text }),
-  });
-  if (res.ok) {
-    input.value = "";
-  } else {
-    const data = await res.json().catch(() => ({}));
-    showToast(data.error || "No se pudo enviar el mensaje.");
-  }
+  const ok = await postPayload({ room: state.currentRoom, nick: currentNick(), type: "text", text });
+  if (ok) input.value = "";
 };
+
+document.getElementById("btnBuzz").onclick = () => {
+  postPayload({ room: state.currentRoom, nick: currentNick(), type: "buzz" });
+};
+
+function bindMedia(btnId, inputId, type, maxBytes) {
+  const btn = document.getElementById(btnId);
+  const input = document.getElementById(inputId);
+  btn.onclick = () => input.click();
+  input.onchange = () => {
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    if (file.size > maxBytes) {
+      showToast("Archivo grande");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      postPayload({
+        room: state.currentRoom,
+        nick: currentNick(),
+        type,
+        data_url: reader.result,
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+}
+
+bindMedia("btnImage", "fileImage", "image", 2_500_000);
+bindMedia("btnCamera", "fileCamera", "image", 2_500_000);
+bindMedia("btnMusic", "fileMusic", "audio", 4_500_000);
 
 document.getElementById("btnSound").onclick = () => {
   state.soundOn = !state.soundOn;
-  document.getElementById("btnSound").textContent = "Sonido: " + (state.soundOn ? "ON" : "OFF");
+  document.getElementById("btnSound").textContent = state.soundOn ? "Sonido" : "Silencio";
 };
 
 function connectSSE() {
@@ -448,13 +530,12 @@ function connectSSE() {
   es.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
     if (m.room === state.currentRoom) {
-      appendMessageNode(m);
-      playNotif();
+      appendMessageNode(m, true);
     }
   });
   es.addEventListener("toast", (e) => {
     const data = JSON.parse(e.data);
-    if (data.room && state.ownerTokens[data.room] && data.message.includes("automáticamente")) {
+    if (data.room && state.ownerTokens[data.room]) {
       delete state.ownerTokens[data.room];
       saveOwners();
       renderRoomBar();
@@ -476,6 +557,19 @@ init();
 </body>
 </html>
 """
+
+
+def valid_data_url(val: str, prefix: str, max_len: int) -> bool:
+    if not isinstance(val, str) or len(val) > max_len:
+        return False
+    if not val.startswith(prefix) or ";base64," not in val:
+        return False
+    b64 = val.split(";base64,", 1)[1]
+    try:
+        base64.b64decode(b64, validate=True)
+        return True
+    except Exception:
+        return False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -526,6 +620,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_json(self):
         length = int(self.headers.get("Content-Length", "0"))
+        if length > 8_000_000:
+            raise ValueError("Payload demasiado grande")
         raw = self.rfile.read(length) if length > 0 else b"{}"
         return json.loads(raw.decode("utf-8"))
 
@@ -625,16 +721,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": "Sala no encontrada"})
                 return
             if not meta["lockable"]:
-                self._send_json(400, {"error": "La sala principal no se puede bloquear"})
+                self._send_json(400, {"error": "No bloqueable"})
                 return
-            if len(pin) < 1:
-                self._send_json(400, {"error": "Debes ingresar una clave"})
+            if not pin:
+                self._send_json(400, {"error": "Clave requerida"})
                 return
 
             with LOCK:
                 st = ESTADOS_SALA[room]
                 if st["locked"]:
-                    self._send_json(409, {"error": "La sala ya está bloqueada"})
+                    self._send_json(409, {"error": "Bloqueada"})
                     return
                 owner_token = make_owner_token()
                 pin_h = hash_pin(pin)
@@ -692,10 +788,10 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 st = ESTADOS_SALA[room]
                 if not st["locked"]:
-                    self._send_json(400, {"error": "La sala ya es pública"})
+                    self._send_json(400, {"error": "Ya pública"})
                     return
                 if not owner_token or not hmac.compare_digest(owner_token, st["owner_token"]):
-                    self._send_json(403, {"error": "Solo quien colocó la clave puede cerrar sesión"})
+                    self._send_json(403, {"error": "Sin permiso"})
                     return
                 st["locked"] = False
                 st["pin_hash"] = ""
@@ -706,7 +802,7 @@ class Handler(BaseHTTPRequestHandler):
 
             broadcast_event("toast", {
                 "room": room,
-                "message": f"El chat {meta['nombre']} ahora está público; cualquiera puede ingresar.",
+                "message": f"{meta['nombre']} público",
             })
             broadcast_event("rooms", {"rooms": rooms_snap})
             cookie_hdr = f"ca_grants={json.dumps(grants)}; Path=/; SameSite=Lax"
@@ -716,10 +812,31 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/send":
             room = str(data.get("room", "general")).strip()
             nick = str(data.get("nick", "Anónimo")).strip()[:24] or "Anónimo"
+            msg_type = str(data.get("type", "text")).strip()
             text = str(data.get("text", "")).strip()[:1000]
+            data_url = data.get("data_url", "")
             meta = SALAS_MAP.get(room)
-            if not meta or not text:
-                self._send_json(400, {"error": "Mensaje inválido"})
+            if not meta:
+                self._send_json(404, {"error": "Sala no encontrada"})
+                return
+
+            if msg_type == "text":
+                if not text:
+                    self._send_json(400, {"error": "Vacío"})
+                    return
+            elif msg_type == "buzz":
+                text = "Zumbido"
+                data_url = ""
+            elif msg_type == "image":
+                if not valid_data_url(data_url, "data:image/", 3_600_000):
+                    self._send_json(400, {"error": "Imagen inválida"})
+                    return
+            elif msg_type == "audio":
+                if not valid_data_url(data_url, "data:audio/", 6_400_000):
+                    self._send_json(400, {"error": "Audio inválido"})
+                    return
+            else:
+                self._send_json(400, {"error": "Tipo inválido"})
                 return
 
             with LOCK:
@@ -727,19 +844,21 @@ class Handler(BaseHTTPRequestHandler):
                 if meta["lockable"] and st["locked"]:
                     granted_hash = grants.get(room, "")
                     if not (granted_hash and hmac.compare_digest(granted_hash, st["pin_hash"])):
-                        self._send_json(403, {"error": "No tienes acceso a esta sala privada"})
+                        self._send_json(403, {"error": "Bloqueada"})
                         return
                 SESIONES_ACTIVAS[sid] = {"sala": room, "last_seen": now}
                 msg = {
                     "id": uuid.uuid4().hex[:8],
                     "room": room,
                     "nick": nick,
+                    "type": msg_type,
                     "text": text,
+                    "data_url": data_url,
                     "hora": time.strftime("%H:%M"),
                 }
                 MENSAJES[room].append(msg)
-                if len(MENSAJES[room]) > 200:
-                    MENSAJES[room] = MENSAJES[room][-200:]
+                if len(MENSAJES[room]) > 120:
+                    MENSAJES[room] = MENSAJES[room][-120:]
 
             broadcast_event("message", msg)
             self._send_json(200, {"ok": True})
