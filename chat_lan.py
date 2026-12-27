@@ -191,7 +191,7 @@ HTML_PAGE = """<!DOCTYPE html>
     backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--line);
   }
-  .brand { font-size: 14px; font-weight: 700; letter-spacing: .08em; color: var(--cyan); }
+  .brand { font-size: 14px; font-weight: 700; letter-spacing: .06em; color: var(--cyan); }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
   input, textarea, select, button {
@@ -460,7 +460,7 @@ HTML_PAGE = """<!DOCTYPE html>
 </head>
 <body>
   <header>
-    <div class="brand">CA//NET</div>
+    <div class="brand">ChatAnonymos</div>
     <div class="row">
       <input id="nick" type="text" maxlength="24" aria-label="Usuario">
       <button type="button" class="ico" id="btnSound" title="Audio">🔊</button>
