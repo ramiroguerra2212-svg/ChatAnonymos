@@ -17,12 +17,12 @@ PUERTO_DEFAULT = int(os.environ.get("PORT", "8080"))
 AUTODESBLOQUEO_SEGUNDOS = 60
 
 SALAS_META = [
-    {"id": "general", "nombre": "Principal", "color": "#0f172a", "lockable": False},
-    {"id": "rojo", "nombre": "Rojo", "color": "#dc2626", "lockable": True},
-    {"id": "azul", "nombre": "Azul", "color": "#2563eb", "lockable": True},
-    {"id": "verde", "nombre": "Verde", "color": "#16a34a", "lockable": True},
-    {"id": "morado", "nombre": "Morado", "color": "#9333ea", "lockable": True},
-    {"id": "ambar", "nombre": "Ámbar", "color": "#d97706", "lockable": True},
+    {"id": "general", "nombre": "Principal", "color": "#00f5d4", "lockable": False},
+    {"id": "rojo", "nombre": "Rojo", "color": "#ff4d6d", "lockable": True},
+    {"id": "azul", "nombre": "Azul", "color": "#38bdf8", "lockable": True},
+    {"id": "verde", "nombre": "Verde", "color": "#22c55e", "lockable": True},
+    {"id": "morado", "nombre": "Morado", "color": "#a855f7", "lockable": True},
+    {"id": "ambar", "nombre": "Ámbar", "color": "#f59e0b", "lockable": True},
 ]
 
 SALAS_MAP = {s["id"]: s for s in SALAS_META}
@@ -107,13 +107,7 @@ def verificar_inactividad_loop():
                         st["pin_hash"] = ""
                         st["owner_token"] = ""
                         st["empty_since"] = None
-                        eventos.append((
-                            "toast",
-                            {
-                                "room": rid,
-                                "message": f"{meta['nombre']} público",
-                            },
-                        ))
+                        eventos.append(("toast", {"room": rid, "message": f"{meta['nombre']} público"}))
                         eventos.append(("rooms", {"rooms": snapshot_rooms()}))
                 else:
                     st["empty_since"] = None
@@ -126,40 +120,161 @@ HTML_PAGE = """<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <title>ChatAnonymos</title>
 <style>
-  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-  body { margin: 0; background: #0b1220; color: #e2e8f0; display: flex; flex-direction: column; height: 100dvh; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #111827; border-bottom: 1px solid #1f2937; gap: 8px; flex-wrap: wrap; }
-  .brand { font-weight: 700; font-size: 16px; }
-  .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  input, button { border-radius: 8px; border: 1px solid #334155; padding: 7px 10px; font-size: 13px; }
-  input { background: #0f172a; color: #f8fafc; }
-  button { background: #2563eb; color: #fff; cursor: pointer; font-weight: 600; border: none; }
-  button.secondary { background: #334155; }
-  button.danger { background: #dc2626; }
-  button.warn { background: #d97706; }
+  :root {
+    --bg: #050811;
+    --panel: rgba(11, 19, 36, 0.88);
+    --panel-2: rgba(17, 29, 54, 0.92);
+    --line: rgba(56, 189, 248, 0.22);
+    --cyan: #00f5d4;
+    --blue: #38bdf8;
+    --text: #e6f1ff;
+    --muted: #7f9bb8;
+    --danger: #ff3b5c;
+    --ok: #22c55e;
+  }
+  * { box-sizing: border-box; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    color: var(--text);
+    background:
+      radial-gradient(circle at 15% 0%, rgba(0, 245, 212, 0.08), transparent 40%),
+      radial-gradient(circle at 85% 100%, rgba(56, 189, 248, 0.09), transparent 45%),
+      linear-gradient(180deg, #050811 0%, #070d1a 100%);
+  }
 
-  .rooms { display: flex; gap: 6px; padding: 8px 12px; background: #0f172a; overflow-x: auto; border-bottom: 1px solid #1e293b; }
-  .room-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px; background: #1e293b; color: #e2e8f0; white-space: nowrap; border: 2px solid transparent; }
-  .room-btn.active { border-color: #f8fafc; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  input, button {
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    min-height: 42px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+  input {
+    background: rgba(5, 10, 20, 0.85);
+    color: var(--text);
+    outline: none;
+  }
+  input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(0, 245, 212, 0.14); }
+
+  button {
+    background: linear-gradient(135deg, rgba(0, 245, 212, 0.2), rgba(56, 189, 248, 0.22));
+    color: var(--text);
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  button:active { transform: scale(0.96); }
+  button.ghost { background: rgba(15, 23, 42, 0.85); color: var(--muted); }
+  button.danger { background: rgba(255, 59, 92, 0.18); border-color: rgba(255, 59, 92, 0.55); color: #ff9eb0; }
+  button.buzz { background: rgba(168, 85, 247, 0.22); border-color: rgba(192, 132, 252, 0.55); color: #e9d5ff; }
+
+  .rooms {
+    display: flex;
+    gap: 8px;
+    padding: 8px 12px;
+    overflow-x: auto;
+    background: rgba(6, 11, 22, 0.9);
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+  .rooms::-webkit-scrollbar { display: none; }
+  .room-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.85);
+    white-space: nowrap;
+  }
+  .room-btn.active { border-color: var(--cyan); box-shadow: 0 0 14px rgba(0, 245, 212, 0.22); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .lock-pill { font-size: 11px; padding: 2px 6px; border-radius: 999px; font-weight: 700; }
-  .lock-red { background: rgba(220,38,38,.25); color: #fca5a5; border: 1px solid #ef4444; box-shadow: 0 0 10px rgba(239,68,68,.65); }
-  .lock-green { background: rgba(22,163,74,.22); color: #86efac; border: 1px solid #22c55e; }
+  .lock-red { color: #fda4af; background: rgba(255, 59, 92, 0.18); border: 1px solid #ff3b5c; box-shadow: 0 0 10px rgba(255, 59, 92, 0.65); }
+  .lock-green { color: #86efac; background: rgba(34, 197, 94, 0.16); border: 1px solid #22c55e; }
 
-  .room-bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: #111827; border-bottom: 1px solid #1f2937; gap: 8px; flex-wrap: wrap; }
-  .status-badge { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+  .room-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .room-meta { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .room-meta strong { color: var(--text); }
 
-  #messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { background: #1e293b; padding: 9px 12px; border-radius: 10px; max-width: 85%; }
-  .msg-meta { font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
-  .msg img { max-width: 100%; max-height: 280px; border-radius: 8px; display: block; margin-top: 4px; }
-  .msg audio { width: 100%; max-width: 300px; margin-top: 4px; }
-  .msg-buzz { background: #3b0764; border: 1px solid #c084fc; font-weight: 700; }
+  #messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .msg {
+    position: relative;
+    max-width: 84%;
+    padding: 10px 13px;
+    border-radius: 14px;
+    background: rgba(15, 25, 46, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    user-select: none;
+    touch-action: pan-y;
+  }
+  .msg.mine {
+    align-self: flex-end;
+    background: rgba(0, 245, 212, 0.1);
+    border-color: rgba(0, 245, 212, 0.35);
+  }
+  .msg.buzz-msg {
+    background: rgba(168, 85, 247, 0.14);
+    border-color: rgba(192, 132, 252, 0.45);
+  }
+  .msg-head { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .msg img { max-width: 100%; max-height: 260px; border-radius: 10px; display: block; }
+  .msg audio { width: 100%; max-width: 280px; }
 
-  .shake { animation: shakeAnim .45s ease; }
+  .delete-chip {
+    position: absolute;
+    top: -12px;
+    right: 8px;
+    z-index: 20;
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 11px;
+    border-radius: 999px;
+  }
+
+  .shake { animation: shakeAnim 0.45s ease; }
   @keyframes shakeAnim {
     0%, 100% { transform: translate(0, 0); }
     20% { transform: translate(-8px, 4px); }
@@ -168,53 +283,129 @@ HTML_PAGE = """<!DOCTYPE html>
     80% { transform: translate(6px, 3px); }
   }
 
-  .composer { display: flex; gap: 6px; padding: 10px 12px; background: #111827; border-top: 1px solid #1f2937; flex-wrap: wrap; }
-  .composer input[type="text"] { flex: 1; min-width: 140px; }
+  .composer-wrap {
+    position: relative;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+    padding: 10px 12px;
+  }
+  .media-drawer {
+    display: none;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .media-drawer.open { display: flex; }
+  .composer { display: flex; gap: 8px; align-items: center; }
+  .composer input[type="text"] { flex: 1; min-width: 120px; }
 
-  .toast { position: fixed; top: 16px; right: 16px; background: #0f172a; color: #f8fafc; border: 1px solid #22c55e; border-left: 5px solid #22c55e; padding: 10px 14px; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,.45); z-index: 9999; opacity: 1; transition: opacity .9s ease, transform .9s ease; }
-  .toast.fade-out { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+  .buzz-banner {
+    position: fixed;
+    top: 22%;
+    left: 50%;
+    transform: translate(-50%, 0);
+    padding: 12px 22px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.34);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(0, 245, 212, 0.45);
+    color: var(--cyan);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    z-index: 9999;
+    opacity: 1;
+    transition: opacity 0.6s ease, transform 0.6s ease;
+    pointer-events: none;
+  }
+  .buzz-banner.fade { opacity: 0; transform: translate(-50%, -10px); }
 
-  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: none; align-items: center; justify-content: center; z-index: 9000; padding: 16px; }
+  .toast {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: rgba(11, 19, 36, 0.72);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(0, 245, 212, 0.45);
+    color: var(--text);
+    font-size: 12px;
+    z-index: 9998;
+    opacity: 1;
+    transition: opacity 0.8s ease;
+    pointer-events: none;
+  }
+  .toast.fade { opacity: 0; }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(2, 6, 15, 0.72);
+    backdrop-filter: blur(6px);
+    z-index: 9500;
+  }
   .modal-backdrop.show { display: flex; }
-  .modal { background: #111827; border: 1px solid #334155; border-radius: 12px; padding: 16px; width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; }
+  .modal {
+    width: 100%;
+    max-width: 340px;
+    padding: 16px;
+    border-radius: 16px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
 </style>
 </head>
 <body>
   <header>
     <div class="brand">ChatAnonymos</div>
     <div class="controls">
-      <input id="nick" type="text" value="Anónimo" maxlength="24" style="width:120px;">
-      <button class="secondary" id="btnSound" type="button">Sonido</button>
+      <input id="nick" type="text" value="Anónimo" maxlength="24" style="width:118px;">
+      <button type="button" class="ghost" id="btnSound">Sonido</button>
     </div>
   </header>
 
   <nav class="rooms" id="roomsBar"></nav>
 
   <div class="room-bar">
-    <div class="status-badge" id="roomStatus"></div>
+    <div class="room-meta" id="roomStatus"></div>
     <div class="controls" id="roomActions"></div>
   </div>
 
   <div id="messages"></div>
 
-  <form class="composer" id="sendForm">
-    <input id="msgInput" type="text" autocomplete="off" required>
-    <button type="submit">Enviar</button>
-    <button type="button" class="warn" id="btnBuzz">Zumbido</button>
-    <button type="button" class="secondary" id="btnImage">Imagen</button>
-    <button type="button" class="secondary" id="btnCamera">Foto</button>
-    <button type="button" class="secondary" id="btnMusic">Música</button>
+  <div class="composer-wrap">
+    <div class="media-drawer" id="mediaDrawer">
+      <button type="button" class="ghost" id="btnImage">Imagen</button>
+      <button type="button" class="ghost" id="btnCamera">Foto</button>
+      <button type="button" class="ghost" id="btnMusic">Música</button>
+    </div>
+    <form class="composer" id="sendForm">
+      <button type="button" class="ghost" id="btnMediaToggle">+</button>
+      <input id="msgInput" type="text" autocomplete="off" required>
+      <button type="submit">Enviar</button>
+      <button type="button" class="buzz" id="btnBuzz">Zumbido</button>
+    </form>
     <input id="fileImage" type="file" accept="image/*" hidden>
     <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
     <input id="fileMusic" type="file" accept="audio/*" hidden>
-  </form>
+  </div>
 
   <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal">
       <strong id="modalTitle">Clave</strong>
       <input id="modalPin" type="password" autocomplete="off">
       <div class="controls" style="justify-content:flex-end;">
-        <button type="button" class="secondary" id="modalCancel">Cancelar</button>
+        <button type="button" class="ghost" id="modalCancel">Cancelar</button>
         <button type="button" id="modalConfirm">Aceptar</button>
       </div>
     </div>
@@ -222,12 +413,14 @@ HTML_PAGE = """<!DOCTYPE html>
 
 <script>
 const state = {
+  sid: "",
   currentRoom: "general",
   rooms: [],
   soundOn: true,
   ownerTokens: JSON.parse(localStorage.getItem("ca_owner_tokens") || "{}"),
   modalMode: null,
   modalRoom: null,
+  activeDeleteId: null,
 };
 
 const audio = new Audio("/notif.mp3");
@@ -236,13 +429,22 @@ function saveOwners() {
   localStorage.setItem("ca_owner_tokens", JSON.stringify(state.ownerTokens));
 }
 
-function showToast(text) {
+function showToast(text, ms = 2400) {
   const el = document.createElement("div");
   el.className = "toast";
   el.textContent = text;
   document.body.appendChild(el);
-  setTimeout(() => el.classList.add("fade-out"), 2200);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.classList.add("fade"), Math.max(400, ms - 700));
+  setTimeout(() => el.remove(), ms);
+}
+
+function showBuzzBanner(nick) {
+  const el = document.createElement("div");
+  el.className = "buzz-banner";
+  el.textContent = `Zumbido · ${nick}`;
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add("fade"), 1400);
+  setTimeout(() => el.remove(), 2000);
 }
 
 function playNotif() {
@@ -251,15 +453,16 @@ function playNotif() {
   audio.play().catch(() => {});
 }
 
-function triggerShake() {
+function triggerShake(nick) {
   document.body.classList.remove("shake");
   void document.body.offsetWidth;
   document.body.classList.add("shake");
+  showBuzzBanner(nick || "Anónimo");
   playNotif();
 }
 
 function getRoomMeta(id) {
-  return state.rooms.find(r => r.id === id) || { id, nombre: id, color: "#334155", lockable: false, locked: false, usuarios: 0 };
+  return state.rooms.find(r => r.id === id) || { id, nombre: id, color: "#38bdf8", lockable: false, locked: false, usuarios: 0 };
 }
 
 function renderRooms() {
@@ -298,31 +501,34 @@ function renderRoomBar() {
   const actionsEl = document.getElementById("roomActions");
   actionsEl.innerHTML = "";
 
-  if (!r.lockable) {
-    statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span> ${r.nombre} · ${r.usuarios}`;
-    return;
-  }
+  const pill = r.lockable
+    ? `<span class="lock-pill ${r.locked ? "lock-red" : "lock-green"}">${r.locked ? "🔒" : "🔓"}</span>`
+    : "";
+  statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span><strong>${r.nombre}</strong>${pill}<span>${r.usuarios}</span>`;
 
-  const pill = r.locked
-    ? `<span class="lock-pill lock-red">🔒</span>`
-    : `<span class="lock-pill lock-green">🔓</span>`;
-  statusEl.innerHTML = `<span class="dot" style="background:${r.color}"></span> ${r.nombre} · ${pill} · ${r.usuarios}`;
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "ghost";
+  clearBtn.textContent = "Limpiar";
+  clearBtn.onclick = () => clearRoomMessages(r.id);
+  actionsEl.appendChild(clearBtn);
 
-  const isOwner = Boolean(r.locked && state.ownerTokens[r.id]);
-
-  if (!r.locked) {
-    const lockBtn = document.createElement("button");
-    lockBtn.type = "button";
-    lockBtn.textContent = "Bloquear";
-    lockBtn.onclick = () => openModal("lock", r.id);
-    actionsEl.appendChild(lockBtn);
-  } else if (isOwner) {
-    const logoutBtn = document.createElement("button");
-    logoutBtn.type = "button";
-    logoutBtn.className = "danger";
-    logoutBtn.textContent = "Cerrar sesión";
-    logoutBtn.onclick = () => logoutRoom(r.id);
-    actionsEl.appendChild(logoutBtn);
+  if (r.lockable) {
+    const isOwner = Boolean(r.locked && state.ownerTokens[r.id]);
+    if (!r.locked) {
+      const lockBtn = document.createElement("button");
+      lockBtn.type = "button";
+      lockBtn.textContent = "Bloquear";
+      lockBtn.onclick = () => openModal("lock", r.id);
+      actionsEl.appendChild(lockBtn);
+    } else if (isOwner) {
+      const logoutBtn = document.createElement("button");
+      logoutBtn.type = "button";
+      logoutBtn.className = "danger";
+      logoutBtn.textContent = "Cerrar sesión";
+      logoutBtn.onclick = () => logoutRoom(r.id);
+      actionsEl.appendChild(logoutBtn);
+    }
   }
 }
 
@@ -388,6 +594,30 @@ async function logoutRoom(roomId) {
   renderRoomBar();
 }
 
+async function clearRoomMessages(roomId) {
+  const res = await fetch("/api/room/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ room: roomId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    showToast(data.error || "Error");
+  }
+}
+
+async function deleteMessage(msgId) {
+  const res = await fetch("/api/message/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ room: state.currentRoom, id: msgId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    showToast(data.error || "Error");
+  }
+}
+
 async function enterRoom(roomId, pin = "") {
   const res = await fetch("/api/room/enter", {
     method: "POST",
@@ -403,7 +633,9 @@ async function enterRoom(roomId, pin = "") {
     showToast(data.error || "Error");
     return;
   }
+  if (data.sid) state.sid = data.sid;
   state.currentRoom = roomId;
+  state.activeDeleteId = null;
   renderRooms();
   renderMessages(data.messages || []);
 }
@@ -419,13 +651,16 @@ function renderMessages(list) {
 
 function appendMessageNode(m, shouldPlay = true) {
   const box = document.getElementById("messages");
-  const div = document.createElement("div");
-  div.className = "msg" + (m.type === "buzz" ? " msg-buzz" : "");
+  const isMine = Boolean(state.sid && m.sender_sid === state.sid);
 
-  const meta = document.createElement("div");
-  meta.className = "msg-meta";
-  meta.textContent = `${m.nick} · ${m.hora}`;
-  div.appendChild(meta);
+  const div = document.createElement("div");
+  div.className = "msg" + (isMine ? " mine" : "") + (m.type === "buzz" ? " buzz-msg" : "");
+  div.dataset.msgId = m.id;
+
+  const head = document.createElement("div");
+  head.className = "msg-head";
+  head.textContent = `${m.nick} · ${m.hora}`;
+  div.appendChild(head);
 
   if (m.type === "buzz") {
     const body = document.createElement("div");
@@ -446,11 +681,36 @@ function appendMessageNode(m, shouldPlay = true) {
     div.appendChild(body);
   }
 
+  if (isMine) {
+    let timer = null;
+    const startPress = () => {
+      timer = setTimeout(() => {
+        document.querySelectorAll(".delete-chip").forEach(n => n.remove());
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "danger delete-chip";
+        chip.textContent = "Eliminar";
+        chip.onclick = (ev) => {
+          ev.stopPropagation();
+          deleteMessage(m.id);
+        };
+        div.appendChild(chip);
+      }, 480);
+    };
+    const cancelPress = () => {
+      if (timer) clearTimeout(timer);
+    };
+    div.addEventListener("pointerdown", startPress);
+    div.addEventListener("pointerup", cancelPress);
+    div.addEventListener("pointerleave", cancelPress);
+    div.addEventListener("pointercancel", cancelPress);
+  }
+
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
 
   if (shouldPlay) {
-    if (m.type === "buzz") triggerShake();
+    if (m.type === "buzz") triggerShake(m.nick);
     else playNotif();
   }
 }
@@ -472,6 +732,10 @@ async function postPayload(payload) {
 function currentNick() {
   return document.getElementById("nick").value.trim() || "Anónimo";
 }
+
+document.getElementById("btnMediaToggle").onclick = () => {
+  document.getElementById("mediaDrawer").classList.toggle("open");
+};
 
 document.getElementById("sendForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -500,12 +764,8 @@ function bindMedia(btnId, inputId, type, maxBytes) {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      postPayload({
-        room: state.currentRoom,
-        nick: currentNick(),
-        type,
-        data_url: reader.result,
-      });
+      postPayload({ room: state.currentRoom, nick: currentNick(), type, data_url: reader.result });
+      document.getElementById("mediaDrawer").classList.remove("open");
     };
     reader.readAsDataURL(file);
   };
@@ -520,6 +780,12 @@ document.getElementById("btnSound").onclick = () => {
   document.getElementById("btnSound").textContent = state.soundOn ? "Sonido" : "Silencio";
 };
 
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".delete-chip")) {
+    document.querySelectorAll(".delete-chip").forEach(n => n.remove());
+  }
+});
+
 function connectSSE() {
   const es = new EventSource("/events");
   es.addEventListener("rooms", (e) => {
@@ -531,6 +797,19 @@ function connectSSE() {
     const m = JSON.parse(e.data);
     if (m.room === state.currentRoom) {
       appendMessageNode(m, true);
+    }
+  });
+  es.addEventListener("delete", (e) => {
+    const d = JSON.parse(e.data);
+    if (d.room === state.currentRoom) {
+      const node = document.querySelector(`.msg[data-msg-id="${d.id}"]`);
+      if (node) node.remove();
+    }
+  });
+  es.addEventListener("clear", (e) => {
+    const d = JSON.parse(e.data);
+    if (d.room === state.currentRoom) {
+      document.getElementById("messages").innerHTML = "";
     }
   });
   es.addEventListener("toast", (e) => {
@@ -774,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
 
             broadcast_event("rooms", {"rooms": rooms_snap})
             headers = [("Set-Cookie", cookie_hdr)] if cookie_hdr else None
-            self._send_json(200, {"ok": True, "room": room, "messages": msgs}, headers)
+            self._send_json(200, {"ok": True, "sid": sid, "room": room, "messages": msgs}, headers)
             return
 
         if path == "/api/room/logout":
@@ -800,13 +1079,52 @@ class Handler(BaseHTTPRequestHandler):
                 grants.pop(room, None)
                 rooms_snap = snapshot_rooms()
 
-            broadcast_event("toast", {
-                "room": room,
-                "message": f"{meta['nombre']} público",
-            })
+            broadcast_event("toast", {"room": room, "message": f"{meta['nombre']} público"})
             broadcast_event("rooms", {"rooms": rooms_snap})
             cookie_hdr = f"ca_grants={json.dumps(grants)}; Path=/; SameSite=Lax"
             self._send_json(200, {"ok": True}, [("Set-Cookie", cookie_hdr)])
+            return
+
+        if path == "/api/room/clear":
+            room = str(data.get("room", "general")).strip()
+            meta = SALAS_MAP.get(room)
+            if not meta:
+                self._send_json(404, {"error": "Sala no encontrada"})
+                return
+
+            with LOCK:
+                st = ESTADOS_SALA[room]
+                if meta["lockable"] and st["locked"]:
+                    granted_hash = grants.get(room, "")
+                    if not (granted_hash and hmac.compare_digest(granted_hash, st["pin_hash"])):
+                        self._send_json(403, {"error": "Bloqueada"})
+                        return
+                MENSAJES[room].clear()
+
+            broadcast_event("clear", {"room": room})
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/message/delete":
+            room = str(data.get("room", "general")).strip()
+            msg_id = str(data.get("id", "")).strip()
+            if room not in MENSAJES or not msg_id:
+                self._send_json(400, {"error": "Datos inválidos"})
+                return
+
+            with LOCK:
+                msgs = MENSAJES[room]
+                target = next((m for m in msgs if m["id"] == msg_id), None)
+                if not target:
+                    self._send_json(404, {"error": "Mensaje no encontrado"})
+                    return
+                if target.get("sender_sid") != sid:
+                    self._send_json(403, {"error": "Solo tu mensaje"})
+                    return
+                MENSAJES[room] = [m for m in msgs if m["id"] != msg_id]
+
+            broadcast_event("delete", {"room": room, "id": msg_id})
+            self._send_json(200, {"ok": True})
             return
 
         if path == "/api/send":
@@ -850,6 +1168,7 @@ class Handler(BaseHTTPRequestHandler):
                 msg = {
                     "id": uuid.uuid4().hex[:8],
                     "room": room,
+                    "sender_sid": sid,
                     "nick": nick,
                     "type": msg_type,
                     "text": text,
