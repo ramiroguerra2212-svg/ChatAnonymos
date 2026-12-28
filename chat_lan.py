@@ -623,9 +623,53 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length > 0 else b"{}"
         return json.loads(raw.decode("utf-8"))
 
+    def do_HEAD(self):
+        self._handle_read(is_head=True)
+
     def do_GET(self):
+        self._handle_read(is_head=False)
+
+    def _handle_read(self, is_head: bool):
         parsed = urlparse(self.path)
         path = parsed.path
+        ua = (self.headers.get("User-Agent") or "").lower()
+        is_cron_ping = (
+            is_head
+            or "cron-job.org" in ua
+            or "uptimerobot" in ua
+            or self.headers.get("X-Ping") == "1"
+        )
+
+        if path == "/health":
+            body = b"ok"
+            self.send_response(200)
+            self._send_security_headers()
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)) if not is_head else "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if not is_head:
+                self.wfile.write(body)
+            return
+
+        if path == "/" and is_cron_ping:
+            body = HTML_PAGE.encode("utf-8")
+            self.send_response(200)
+            self._send_security_headers()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)) if not is_head else "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if not is_head:
+                self.wfile.write(body)
+            return
+
+        if is_head:
+            self.send_response(405)
+            self._send_security_headers()
+            self.end_headers()
+            return
+
         sid = self._get_session_id()
         signed_cookie = f"ca_sid={sign_sid(sid)}; {self._cookie_flags()}"
 
@@ -983,7 +1027,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    # Limpieza preventiva al arrancar
     shutil.rmtree(TMP_MEDIA_DIR, ignore_errors=True)
     TMP_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=mantenimiento_loop, daemon=True).start()
